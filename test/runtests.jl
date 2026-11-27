@@ -193,3 +193,55 @@ end
     @test "PROGRAM_FILE: program_file.jl\n" == read(cmd, String)
     end_server(task, port)
 end
+
+"""Wait until a server answers at `port`; an empty connection leaves it serving."""
+function wait_for_server(port)
+    for _ in 1:100
+        try
+            close(connect(port))
+            return
+        catch e
+            e isa Base.IOError || rethrow()
+            sleep(0.1)
+        end
+    end
+    error("no server answered at $port")
+end
+
+@testset "Unix socket" begin
+    # Windows serves a path as a named pipe, which leaves no file behind.
+    path = Sys.iswindows() ? "\\\\.\\pipe\\daemonmode-test-$(getpid())" : joinpath(mktempdir(), "daemon.sock")
+    task = @async serve(path, async=false)
+    wait_for_server(path)
+    @test_throws ErrorException DaemonMode.listen_on(path)
+    buffer = IOBuffer()
+    @test runfile("hello.jl", output=buffer, port=path) == 0
+    @test String(take!(buffer)) == "Hello, World!\n"
+    sendExitCode(path)
+    wait(task)
+    if Sys.isunix()
+        # A server that crashed leaves its socket file, which the next server replaces.
+        crash = "using Sockets; listen(ARGS[1]); ccall(:_exit, Cvoid, (Cint,), 0)"
+        run(`$(Base.julia_cmd()) --startup-file=no -e $crash $path`)
+        @test issocket(path)
+        task = @async serve(path, async=false)
+        wait_for_server(path)
+        @test runfile("hello.jl", output=IOBuffer(), port=path) == 0
+        sendExitCode(path)
+        wait(task)
+        regular = joinpath(mktempdir(), "not_a_socket")
+        write(regular, "")
+        @test_throws ErrorException DaemonMode.listen_on(regular)
+        @test isfile(regular)
+    end
+end
+
+@testset "an empty connection leaves the server running" begin
+    port = 3013
+    task = init_server(port)
+    close(connect(port))
+    sleep(0.5)
+    @test !istaskdone(task)
+    @test runfile("hello.jl", output=IOBuffer(), port=port) == 0
+    end_server(task, port)
+end

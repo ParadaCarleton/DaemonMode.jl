@@ -140,6 +140,22 @@ it is simple to change the port, but it must be done both in the server and the 
 
 That port keyword can be add to any other parameter.
 
+# Unix sockets
+
+A TCP port of localhost admits every local process, so any program on the machine
+can run code as the server's user. Pass a path instead of a port to serve on a Unix
+socket, which admits only processes with write permission on its file:
+
+```julia
+   serve("/run/user/1000/daemonmode.sock"; async=false)
+```
+
+```sh
+  alias juliaclient='julia -e "using DaemonMode; runargs(\"/run/user/1000/daemonmode.sock\")"'
+```
+
+A socket file left by a server that crashed is replaced when the next server starts.
+
 # Different contexts
 
 In order to avoid conflict of different versions of the same library, sometimes

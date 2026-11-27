@@ -36,7 +36,10 @@ Run the daemon, running all files and expressions sended by the client function.
 
 # Optionals
 
-- port: port to listen (default=3000).
+- port: TCP port of localhost to listen on (an integer, default=3000), or the path of
+  a Unix socket (a string). Any local process can connect to a TCP port; a Unix
+  socket admits only processes with write permission on its file, so prefer it
+  where other users or untrusted programs share the machine.
 - shared: Share the environment between calls. If it is false (default) each run
   has its own environment, so the variables/functions are not shared.
 - print_stack: Print the complete stack when there is an error. By default it is true.
@@ -61,11 +64,39 @@ function serve(port=PORT, shared=missing; print_stack=true, async=true, threaded
 
 end
 
+"""
+    listen_on(port)
+
+Listen on TCP `port` of localhost (an `Integer`) or on the Unix socket at path `port`
+(an `AbstractString`; a named pipe on Windows). A socket file that no server answers,
+left by a server that crashed, is removed first.
+"""
+listen_on(port::Integer) = Sockets.listen(Sockets.localhost, port)
+
+function listen_on(path::AbstractString)
+    if Sys.isunix() && ispath(path)
+        issocket(path) || error("$path exists and is not a socket")
+        answered = try
+            close(Sockets.connect(path))
+            true
+        catch e
+            e isa Base.IOError || rethrow()
+            false
+        end
+        answered && error("a server already listens on $path")
+        rm(path)
+    end
+    return Sockets.listen(path)
+end
+
 function async_process(sock, shared, print_stack, continue_server, reviser)
     local mode
     mode = readline(sock)
 
-    if mode == token_runfile
+    if isempty(mode)
+        # A probe or a client that left before its request: no reason to stop serving.
+        close(sock)
+    elseif mode == token_runfile
         serverRunFile(sock, coalesce(shared, false), print_stack, reviser)
     elseif mode == token_runexpr
         serverRunExpr(sock, coalesce(shared, true), print_stack, reviser)
@@ -79,7 +110,7 @@ function async_process(sock, shared, print_stack, continue_server, reviser)
 end
 
 function serve_async(port=PORT, shared=missing, reviser=noreviser; print_stack=true, nicely=true, threaded::Bool)
-    server = Sockets.listen(Sockets.localhost, port)
+    server = listen_on(port)
     current = pwd()
     continue_server = Threads.Atomic{Bool}(true)
     tasks = Task[]
@@ -114,7 +145,7 @@ function serve_async(port=PORT, shared=missing, reviser=noreviser; print_stack=t
 end
 
 function serve_sync(port=PORT, shared=missing, reviser=noreviser; print_stack=true)
-    server = Sockets.listen(Sockets.localhost, port)
+    server = listen_on(port)
     current = pwd()
     continue_server = true
 
@@ -122,7 +153,10 @@ function serve_sync(port=PORT, shared=missing, reviser=noreviser; print_stack=tr
         sock = accept(server)
         mode = readline(sock)
 
-        if mode == token_runfile
+        if isempty(mode)
+            # A probe or a client that left before its request: no reason to stop serving.
+            close(sock)
+        elseif mode == token_runfile
             serverRunFile(sock, coalesce(shared, false), print_stack, reviser)
         elseif mode == token_runexpr
             serverRunExpr(sock, coalesce(shared, true), print_stack, reviser)

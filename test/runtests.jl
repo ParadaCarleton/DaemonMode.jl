@@ -166,6 +166,11 @@ end
     @test Logging.global_logger() === before
 end
 
+@testset "output keeps its order" begin
+    output = test_evalfile("ordered.jl", port=3017)
+    @test output == join(["line $i $part\n" for i in 1:20 for part in "abcd"])
+end
+
 @testset "testArgs" begin
     output = test_evalfile("args.jl", port=3008)
     lines = split(output, "\n")

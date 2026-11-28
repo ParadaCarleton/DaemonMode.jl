@@ -347,66 +347,14 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                     # Interpolated as a value: an argument is never parsed as code.
                     Base.eval(m, :(ARGS = $(String[arg for arg in args])))
                     Base.eval(m, :(exit(code::Integer=0) = throw($SystemExit(code))))
-                    add_redirect = Meta.parse("const stdout=IOBuffer(); stdout")
-                    out = Base.eval(m, add_redirect)
-                    add_redirect_err = Meta.parse("const stderr=IOBuffer(); stderr")
-                    err = Base.eval(m, add_redirect_err)
-                    running = true
-
+                    # `stdout` and `stderr` are the socket here, so every write reaches the
+                    # client in the order the script made it.
                     try
-                        task = @async begin
-                            while isopen(out) && isopen(sock)
-                                text = String(take!(out))
-                                print(sock, text)
-
-                                if !running
-                                    close(out)
-                                end
-                                sleep(0.3)
-                            end
-                        end
-                        task2 = @async begin
-                            while isopen(err)  && isopen(sock)
-                                text = String(take!(err))
-                                print(sock, text)
-
-                                if !running
-                                    close(err)
-                                end
-                                sleep(0.3)
-                            end
-                        end
                         Logging.with_logger(() -> run(m), logger)
-                        running = false
-
-                        # while isopen(out) && isopen(err)
-                        #     println("Espero")
-                        #     sleep(0.1)
-                        # end
                     catch e
-                        running = false
                         exited = script_exception(e)
                         exited isa SystemExit || rethrow()
                         code = exited.code
-                    end
-                    try
-                        # If there is missing message I write it
-                        text = String(take!(out))
-
-                        if !isempty(text)
-                            print(sock, text)
-                        end
-                    # Ignore possible error in output by finishing
-                    catch e
-                    end
-                    try
-                        text = String(take!(err))
-
-                        if !isempty(text)
-                            print(sock, text)
-                        end
-                    # Ignore possible error in error by finishing
-                    catch e
                     end
                 end
             end

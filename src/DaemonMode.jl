@@ -278,44 +278,11 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                     Base.eval(m, add_params)
                     add_exit = Meta.parse("struct SystemExit <: Exception code::Int32 end; exit(x)=throw(SystemExit(x))")
                     Base.eval(m, add_exit)
-                    add_redirect = Meta.parse("const stdout=IOBuffer(); stdout")
-                    out = Base.eval(m, add_redirect)
-                    add_redirect_err = Meta.parse("const stderr=IOBuffer(); stderr")
-                    err = Base.eval(m, add_redirect_err)
-                    running = true
-
+                    # `stdout` and `stderr` are the socket here, so every write reaches the
+                    # client in the order the script made it.
                     try
-                        task = @async begin
-                            while isopen(out) && isopen(sock)
-                                text = String(take!(out))
-                                print(sock, text)
-
-                                if !running
-                                    close(out)
-                                end
-                                sleep(0.3)
-                            end
-                        end
-                        task2 = @async begin
-                            while isopen(err)  && isopen(sock)
-                                text = String(take!(err))
-                                print(sock, text)
-
-                                if !running
-                                    close(err)
-                                end
-                                sleep(0.3)
-                            end
-                        end
                         run(m)
-                        running = false
-
-                        # while isopen(out) && isopen(err)
-                        #     println("Espero")
-                        #     sleep(0.1)
-                        # end
                     catch e
-                        running = false
                         e_str = string(e)
                         if occursin("SystemExit", e_str)
                             # Wait for pushing messages
@@ -328,25 +295,6 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                             error = true
                             rethrow(e)
                         end
-                    end
-                    try
-                        # If there is missing message I write it
-                        text = String(take!(out))
-
-                        if !isempty(text)
-                            print(sock, text)
-                        end
-                    # Ignore possible error in output by finishing
-                    catch e
-                    end
-                    try
-                        text = String(take!(err))
-
-                        if !isempty(text)
-                            print(sock, text)
-                        end
-                    # Ignore possible error in error by finishing
-                    catch e
                     end
                 end
             end

@@ -178,6 +178,11 @@ end
     @test output == "3\n"
 end
 
+@testset "eval defines in the script's module" begin
+    output = test_evalfile("eval_module.jl", port=3018)
+    @test output == "3 false\n"
+end
+
 @testset "testCodeloc" begin
     output = test_evalfile("fileandline.jl", port=3011)
     l = split(output)

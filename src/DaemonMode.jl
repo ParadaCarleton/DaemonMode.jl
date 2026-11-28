@@ -269,13 +269,8 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                     add_eval = Meta.parse("eval(args)=Base.eval(args)")
                     Base.eval(m, add_eval)
 
-                    if !isempty(args)
-                        add_params =  Meta.parse(string("ARGS = [\"", join(args, "\",\""), "\"]"))
-                    else
-                        add_params =  Meta.parse(string("empty!(ARGS)"))
-                    end
-
-                    Base.eval(m, add_params)
+                    # Interpolated as a value: an argument is never parsed as code.
+                    Base.eval(m, :(ARGS = $(String[arg for arg in args])))
                     add_exit = Meta.parse("struct SystemExit <: Exception code::Int32 end; exit(x)=throw(SystemExit(x))")
                     Base.eval(m, add_exit)
                     add_redirect = Meta.parse("const stdout=IOBuffer(); stdout")
@@ -371,41 +366,78 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
 end
 
 """
-parse_arguments(args_str::String)
+    quote_arguments(args)
 
-Parse the argument string handling quoted arguments, and escaped quotes correctly.
-
-# Parameters
-
-- shared: string of arguments separated by one or many spaces
+The arguments line that `parse_arguments` reads back as `args`: each argument in double
+quotes, with backslash, double quote, newline and carriage return escaped. An empty
+argument is `''`, since a line of `""` alone means no arguments, as older clients send it.
 """
-function parse_arguments(args_str::String)
-    args_out = []
-    quotes = Set(['\'','"'])
-    whitespace = Set([' '])
-    escape_chars = Set(['\\'])
-    in_quote = false
-    escaped = false
-    current = ""
-    for c in collect(args_str)
-        if ~escaped && c in quotes
-            in_quote = ~in_quote
-        elseif c in whitespace
-            if in_quote
-                current = string(current, c)
-            elseif length(current) > 0
-                push!(args_out, current)
-                current = ""
-            end
-        elseif ~(c in escape_chars)
-            current = string(current, c)
+function quote_arguments(args)
+    line = IOBuffer()
+    for (i, arg) in enumerate(args)
+        i > 1 && print(line, ' ')
+        if isempty(arg)
+            print(line, "''")
+            continue
         end
-        escaped = false
-        if c in escape_chars
-            escaped = true
+        print(line, '"')
+        for c in arg
+            print(line, c == '\\' ? "\\\\" : c == '"' ? "\\\"" : c == '\n' ? "\\n" : c == '\r' ? "\\r" : c)
         end
+        print(line, '"')
     end
-    push!(args_out, current)
+    return String(take!(line))
+end
+
+"""
+    parse_arguments(args_str::String)
+
+Split an arguments line into arguments, the inverse of `quote_arguments`. Arguments are
+separated by spaces. Inside double quotes, a backslash escapes a backslash, a double quote,
+`n` (newline) or `r` (carriage return), and stays literal before any other character.
+Single quotes keep their text literally. Outside quotes, a backslash escapes the next
+character. A line of `""` alone means no arguments.
+"""
+function parse_arguments(args_str::AbstractString)
+    args_str == "\"\"" && return String[]
+    args_out = String[]
+    current = IOBuffer()
+    started = false
+    state = :outside
+    chars = collect(args_str)
+    i = 1
+    while i <= length(chars)
+        c = chars[i]
+        if state == :single
+            c == '\'' ? (state = :outside) : print(current, c)
+        elseif state == :double
+            if c == '"'
+                state = :outside
+            elseif c == '\\' && i < length(chars) && chars[i + 1] in ('\\', '"', 'n', 'r')
+                i += 1
+                print(current, chars[i] == 'n' ? '\n' : chars[i] == 'r' ? '\r' : chars[i])
+            else
+                print(current, c)
+            end
+        elseif c == ' '
+            started && push!(args_out, String(take!(current)))
+            started = false
+        else
+            started = true
+            if c == '"'
+                state = :double
+            elseif c == '\''
+                state = :single
+            elseif c == '\\' && i < length(chars)
+                i += 1
+                print(current, chars[i])
+            else
+                print(current, c)
+            end
+        end
+        i += 1
+    end
+    started && push!(args_out, String(take!(current)))
     return args_out
 end
 
@@ -428,10 +460,6 @@ function serverRunFile(sock, shared, print_stack, reviser)
         fname = readline(sock)
         args_str = readline(sock)
         args = parse_arguments(args_str)
-
-        if !isempty(args) && isempty(args[1])
-            empty!(args)
-        end
 
         # Add it to allow ArgParse and similar packages
         empty!(ARGS)
@@ -547,7 +575,7 @@ function runfile(fname::AbstractString; args=String[], port = PORT, output=stdou
         println(sock, token_runfile)
         println(sock, pwd())
         println(sock, fcompletename)
-        println(sock, string("\"", join(args, "\" \""), "\""))
+        println(sock, quote_arguments(args))
         line = readline(sock)
         token_size = length(token_ok_end)
 

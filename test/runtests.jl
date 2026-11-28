@@ -1,4 +1,5 @@
 using DaemonMode
+using Random
 using Test
 using Sockets
 
@@ -161,6 +162,37 @@ end
     output = test_evalfile("args.jl", port=3008)
     lines = split(output, "\n")
     @test lines[1] == "String[]"
+end
+
+@testset "argument lines" begin
+    # Lines from older clients and hand-written ones.
+    @test DaemonMode.parse_arguments("arg1 \"arg2 is in quotes\" arg3") == ["arg1", "arg2 is in quotes", "arg3"]
+    @test DaemonMode.parse_arguments("arg1 arg2  \"arg3 is in quotes\"") == ["arg1", "arg2", "arg3 is in quotes"]
+    @test DaemonMode.parse_arguments("arg1 arg2  \"arg3 has escaped \\\"quotes\\\"") == ["arg1", "arg2", "arg3 has escaped \"quotes\""]
+    @test DaemonMode.parse_arguments("\"\"") == String[]
+    @test DaemonMode.parse_arguments("") == String[]
+    @test DaemonMode.parse_arguments("\"it's\" 'a \"b\"'") == ["it's", "a \"b\""]
+    @test DaemonMode.parse_arguments("\"C:\\Users\\x\"") == ["C:\\Users\\x"]
+    @test DaemonMode.parse_arguments("\"a\" \"\" \"b\"") == ["a", "", "b"]
+    # Property: parsing inverts quoting for any arguments.
+    alphabet = ['a', 'é', ' ', '\t', '\n', '\r', '\\', '"', '\'', '\$', 'n', 'r', '(', ')']
+    rng = Random.Xoshiro(66)
+    for _ in 1:2000
+        args = [String(rand(rng, alphabet, rand(rng, 0:6))) for _ in 1:rand(rng, 0:5)]
+        line = DaemonMode.quote_arguments(args)
+        @test !occursin('\n', line)
+        @test DaemonMode.parse_arguments(line) == args
+    end
+end
+
+@testset "arguments reach the script exactly" begin
+    args = ["a b", "", "it's", "back\\slash", "quote\"d", "new\nline", "\$(error())", "\"]; error(); [\"", "tab\there"]
+    output = let task = init_server(3015), buffer = IOBuffer()
+        @test runfile("args_repr.jl", args=args, output=buffer, port=3015) == 0
+        end_server(task, 3015)
+        String(take!(buffer))
+    end
+    @test output == string(repr(args), "|", repr(args))
 end
 
 

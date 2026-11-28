@@ -138,16 +138,21 @@ function serve_sync(port=PORT, shared=missing, reviser=noreviser; print_stack=tr
     close(server)
 end
 
+"""
+    myshowerror(sock, e)
+
+Print the whole message of `e` to `sock`, its first line in color. The message comes from
+the latest world: the server's own world predates the script's `showerror` methods.
+"""
 function myshowerror(sock::IO, e)
-    io = IOBuffer()
-    showerror(io, e)
-    msg = String(take!(io))
-    line = first(split(msg, '\n'))
-    posi = findfirst(':', line)
+    msg = sprint((io, e) -> Base.invokelatest(showerror, io, e), e)
+    line, rest = occursin('\n', msg) ? split(msg, '\n'; limit=2) : (msg, nothing)
+    posi = something(findfirst(':', line), 0)
     print(sock, RED_FG, BOLD, "ERROR: ")
     print(sock, Crayon(foreground=:white, bold=false), line[1:posi])
-    print(sock, Crayon(foreground=:red, bold=false), line[posi+1:end])
+    print(sock, Crayon(foreground=:red, bold=false), line[nextind(line, posi):end])
     print(sock, Crayon(reset=true))
+    isnothing(rest) || print(sock, '\n', rest)
 end
 
 function serverReplyError(sock, e)
@@ -165,7 +170,8 @@ function serverReplyError(sock, e)
 end
 
 function send_backtrace(sock, bt, fname)
-    stacks = map(first, Base.process_backtrace(bt))
+    # `stacktrace` is public; `Base.process_backtrace` no longer takes a raw backtrace.
+    stacks = stacktrace(bt)
     fullname = ""
 
     if !isempty(stacks)

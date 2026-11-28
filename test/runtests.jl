@@ -330,3 +330,35 @@ end
     @test runfile("hello.jl", output=IOBuffer(), port=port) == 0
     end_server(task, port)
 end
+
+@testset "a reply ends with its connection" begin
+    port = 3020
+    task = init_server(port)
+    sock = connect(port)
+    foreach(line -> println(sock, line), ["DaemonMode::runfile", pwd(), "eval.jl", "\"\""])
+    reader = @async read(sock, String)
+    @test timedwait(() -> istaskdone(reader), 60) === :ok
+    @test endswith(fetch(reader), "DaemonMode::end_ok\n")
+    end_server(task, port)
+end
+
+@testset "a client stops when the server closes the connection" begin
+    port = 3021
+    server = listen(Sockets.localhost, port)
+    fake = @async begin
+        sock = accept(server)
+        foreach(_ -> readline(sock), 1:4)
+        println(sock, "partial")
+        close(sock)
+    end
+    client = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e "using DaemonMode; runfile(\"eval.jl\", port=$port)"`
+    errors = Pipe()
+    process = run(pipeline(client; stdout=devnull, stderr=errors); wait=false)
+    close(errors.in)
+    message = @async read(errors, String)
+    @test timedwait(() -> process_exited(process), 300) === :ok
+    @test process.exitcode == 1
+    @test occursin("closed the connection", fetch(message))
+    wait(fake)
+    close(server)
+end

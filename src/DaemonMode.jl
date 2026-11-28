@@ -341,8 +341,8 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                     logger = MinLevelLogger(FormatLogger(create_mylog(fname), sock), Logging.Info)
                     add_include = Meta.parse("include(arg)=Base.include(@__MODULE__,arg)")
                     Base.eval(m, add_include)
-                    add_eval = Meta.parse("eval(args)=Base.eval(args)")
-                    Base.eval(m, add_eval)
+                    # As `module` syntax defines it: `eval` evaluates in the script's own module.
+                    Base.eval(m, :(eval(x) = Core.eval($m, x)))
 
                     # Interpolated as a value: an argument is never parsed as code.
                     Base.eval(m, :(ARGS = $(String[arg for arg in args])))

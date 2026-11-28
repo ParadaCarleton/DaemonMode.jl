@@ -62,19 +62,23 @@ function serve(port=PORT, shared=missing; print_stack=true, async=true, threaded
 end
 
 function async_process(sock, shared, print_stack, continue_server, reviser)
-    local mode
-    mode = readline(sock)
+    try
+        mode = readline(sock)
 
-    if mode == token_runfile
-        serverRunFile(sock, coalesce(shared, false), print_stack, reviser)
-    elseif mode == token_runexpr
-        serverRunExpr(sock, coalesce(shared, true), print_stack, reviser)
-    elseif mode == token_client_end
-        println(sock, token_server_async_end)
-        continue_server[] = false
-    else
-        println(sock, "Error, unrecognised mode, expected (\"runFile()\", \"runExpr()\" or \"exit()\", but received \"$mode\"")
-        continue_server[] = false
+        if mode == token_runfile
+            serverRunFile(sock, coalesce(shared, false), print_stack, reviser)
+        elseif mode == token_runexpr
+            serverRunExpr(sock, coalesce(shared, true), print_stack, reviser)
+        elseif mode == token_client_end
+            println(sock, token_server_async_end)
+            continue_server[] = false
+        else
+            println(sock, "Error, unrecognised mode, expected (\"runFile()\", \"runExpr()\" or \"exit()\", but received \"$mode\"")
+            continue_server[] = false
+        end
+    finally
+        # The client reads to the end of the reply; an open connection would also leak its descriptor.
+        close(sock)
     end
 end
 
@@ -120,18 +124,23 @@ function serve_sync(port=PORT, shared=missing, reviser=noreviser; print_stack=tr
 
     while continue_server
         sock = accept(server)
-        mode = readline(sock)
+        try
+            mode = readline(sock)
 
-        if mode == token_runfile
-            serverRunFile(sock, coalesce(shared, false), print_stack, reviser)
-        elseif mode == token_runexpr
-            serverRunExpr(sock, coalesce(shared, true), print_stack, reviser)
-        elseif mode == token_client_end
-            println(sock, token_server_sync_end)
-            continue_server = false
-        else
-            println(sock, "Error, unrecognised mode, expected (\"runFile()\", \"runExpr()\" or \"exit()\", but received \"$mode\"")
-            continue_server = false
+            if mode == token_runfile
+                serverRunFile(sock, coalesce(shared, false), print_stack, reviser)
+            elseif mode == token_runexpr
+                serverRunExpr(sock, coalesce(shared, true), print_stack, reviser)
+            elseif mode == token_client_end
+                println(sock, token_server_sync_end)
+                continue_server = false
+            else
+                println(sock, "Error, unrecognised mode, expected (\"runFile()\", \"runExpr()\" or \"exit()\", but received \"$mode\"")
+                continue_server = false
+            end
+        finally
+            # The client reads to the end of the reply; an open connection would also leak its descriptor.
+            close(sock)
         end
     end
 
@@ -484,6 +493,17 @@ function serverRunExpr(sock, shared, print_stack, reviser)
 end
 
 """
+    reply_line(sock)
+
+The next line of the server's reply. Throws `EOFError` when the server closed the
+connection, so a client never waits on a server that died.
+"""
+function reply_line(sock)
+    eof(sock) && throw(EOFError())
+    return readline(sock)
+end
+
+"""
     runexpr(expr::AbstractString)
 
 Ask the server to run julia code in a string pass as parameters.
@@ -506,15 +526,15 @@ function runexpr(expr::AbstractString ; output = stdout, port = PORT)
         println(sock, token_end)
 
         token_size = length(token_ok_end)
-        line = readline(sock)
+        line = reply_line(sock)
 
         while (length(line) < token_size || !occursin(token_end, line))
             println(output, line)
-            line = readline(sock)
+            line = reply_line(sock)
         end
 
     catch e
-        println(stderr, "Error, cannot connect with server. Is it running?")
+        report_client_error(e)
     end
 end
 
@@ -548,12 +568,12 @@ function runfile(fname::AbstractString; args=String[], port = PORT, output=stdou
         println(sock, pwd())
         println(sock, fcompletename)
         println(sock, string("\"", join(args, "\" \""), "\""))
-        line = readline(sock)
+        line = reply_line(sock)
         token_size = length(token_ok_end)
 
         while (length(line) < token_size || !occursin(token_end, line))
             println(output, line)
-            line = readline(sock)
+            line = reply_line(sock)
         end
 
         if occursin(token_error_end, line)
@@ -566,11 +586,19 @@ function runfile(fname::AbstractString; args=String[], port = PORT, output=stdou
             print(output, end_line)
         end
     catch e
-        println(stderr, "Error, cannot connect with server. Is it running?")
-        # println(stderr, e)
+        report_client_error(e)
         exit(1)
     end
     return result
+end
+
+"""Tell the user why a client request failed: the server closed the connection, or none answers."""
+function report_client_error(e)
+    if e isa EOFError
+        println(stderr, "Error, the server closed the connection before the end of its reply.")
+    else
+        println(stderr, "Error, cannot connect with server. Is it running?")
+    end
 end
 
 """

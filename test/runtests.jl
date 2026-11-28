@@ -138,6 +138,20 @@ end
 
 
 
+@testset "errors show their whole message" begin
+    port = 3019
+    task = init_server(port)
+    for (file, wanted) in [("error_plain.jl", ["boom"]), ("error_lines.jl", ["first line", "second line"]),
+                           ("error_custom.jl", ["a custom message"])]
+        buffer = IOBuffer()
+        @test runfile(file, output=buffer, port=port) == 1
+        output = replace(String(take!(buffer)), r"\e\[.*?m" => "")
+        @test all(text -> occursin(text, output), wanted)
+        @test !occursin("MethodError", output)
+    end
+    end_server(task, port)
+end
+
 @testset "testInclude" begin
     output = test_evalfile("include_test.jl", port=3006)
     @test output == "6\n"

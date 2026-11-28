@@ -337,7 +337,8 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
             redirect_stdout(sock) do
                 redirect_stderr(sock) do
                     m = Module()
-                    Logging.global_logger(MinLevelLogger(FormatLogger(create_mylog(fname), sock), Logging.Info))
+                    # Scoped to the run's task and the tasks it starts: the server's own logger stays.
+                    logger = MinLevelLogger(FormatLogger(create_mylog(fname), sock), Logging.Info)
                     add_include = Meta.parse("include(arg)=Base.include(@__MODULE__,arg)")
                     Base.eval(m, add_include)
                     add_eval = Meta.parse("eval(args)=Base.eval(args)")
@@ -375,7 +376,7 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                                 sleep(0.3)
                             end
                         end
-                        run(m)
+                        Logging.with_logger(() -> run(m), logger)
                         running = false
 
                         # while isopen(out) && isopen(err)

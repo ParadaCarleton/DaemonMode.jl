@@ -1,4 +1,5 @@
 using DaemonMode
+using Logging
 using Random
 using Test
 using Sockets
@@ -157,6 +158,13 @@ end
     @test occursin("test_log1.jl: 6", lines[8])
 end
 
+
+@testset "the run's logger leaves with the run" begin
+    before = Logging.global_logger()
+    output = test_evalfile("test_log1.jl", port=3016)
+    @test occursin("info 1", output)
+    @test Logging.global_logger() === before
+end
 
 @testset "testArgs" begin
     output = test_evalfile("args.jl", port=3008)

@@ -28,6 +28,46 @@ const token_ok_end = "DaemonMode::end_ok"
 const token_error_end = "DaemonMode::end_er"
 const token_end = "DaemonMode::end"
 
+"""
+    SystemExit(code)
+
+Thrown by `exit(code)` in a script that the server runs, so the server lives on and the
+client returns `code`.
+"""
+struct SystemExit <: Exception
+    code::Int32
+end
+
+"""
+    end_token(code)
+
+The line that ends a reply: `end_ok` for code 0, `end_er` for code 1, and `end_er:CODE`
+otherwise. Clients older than exit codes read every `end_er` as code 1.
+"""
+end_token(code::Integer) = code == 0 ? token_ok_end : code == 1 ? token_error_end : string(token_error_end, ":", code)
+
+"""
+    split_end(line)
+
+Split the last line of a reply into the script's output before the end token (its last
+line, when it lacks a newline) and the exit code. Returns `nothing` for a line with no
+end token.
+"""
+function split_end(line::AbstractString)
+    found = match(r"DaemonMode::end_(ok|er)(?::(-?\d+))?$", line)
+    isnothing(found) && return nothing
+    code = found[1] == "ok" ? 0 : isnothing(found[2]) ? 1 : parse(Int, found[2])
+    return (line[1:prevind(line, found.offset)], code)
+end
+
+"""The exception a script threw, inside the `LoadError`s of the files that included it."""
+function script_exception(e)
+    while e isa LoadError
+        e = e.error
+    end
+    return e
+end
+
 
 """
     serve_sync(port=3000, shared=false, print_stack=true, async=false)
@@ -248,7 +288,7 @@ function create_mylog(fname)
 end
 
 function serverRun(run, sock, shared, print_stack, fname, args, reviser)
-    error = false
+    code = 0
 
     try
         reviser()
@@ -276,8 +316,7 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                     end
 
                     Base.eval(m, add_params)
-                    add_exit = Meta.parse("struct SystemExit <: Exception code::Int32 end; exit(x)=throw(SystemExit(x))")
-                    Base.eval(m, add_exit)
+                    Base.eval(m, :(exit(code::Integer=0) = throw($SystemExit(code))))
                     add_redirect = Meta.parse("const stdout=IOBuffer(); stdout")
                     out = Base.eval(m, add_redirect)
                     add_redirect_err = Meta.parse("const stderr=IOBuffer(); stderr")
@@ -316,18 +355,9 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                         # end
                     catch e
                         running = false
-                        e_str = string(e)
-                        if occursin("SystemExit", e_str)
-                            # Wait for pushing messages
-                            if occursin("(0)", e_str)
-                                error = false
-                            else
-                                error = true
-                            end
-                        else
-                            error = true
-                            rethrow(e)
-                        end
+                        exited = script_exception(e)
+                        exited isa SystemExit || rethrow()
+                        code = exited.code
                     end
                     try
                         # If there is missing message I write it
@@ -353,12 +383,7 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
 
         end
 
-        # Return depending of error code
-        if !error
-            println(sock, token_ok_end)
-        else
-            println(sock, token_error_end)
-        end
+        println(sock, end_token(code))
 
     catch e
         if print_stack
@@ -549,22 +574,14 @@ function runfile(fname::AbstractString; args=String[], port = PORT, output=stdou
         println(sock, fcompletename)
         println(sock, string("\"", join(args, "\" \""), "\""))
         line = readline(sock)
-        token_size = length(token_ok_end)
 
-        while (length(line) < token_size || !occursin(token_end, line))
+        while isnothing(split_end(line))
             println(output, line)
             line = readline(sock)
         end
 
-        if occursin(token_error_end, line)
-            result = 1
-        end
-
-        if length(line) > token_size
-            end_line = replace(line, token_ok_end => "")
-            end_line = replace(end_line, token_error_end => "")
-            print(output, end_line)
-        end
+        last_output, result = split_end(line)
+        print(output, last_output)
     catch e
         println(stderr, "Error, cannot connect with server. Is it running?")
         # println(stderr, e)

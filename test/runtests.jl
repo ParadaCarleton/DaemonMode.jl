@@ -173,6 +173,27 @@ end
     @test code == 1
 end
 
+@testset "exit codes" begin
+    for (file, expected, wanted) in [("test_exit_3.jl", "Before\n", 3), ("test_exit_default.jl", "Before\n", 0),
+                                     ("test_exit_included.jl", "Before\n", 3), ("test_exit_glued.jl", "no newline", 5)]
+        output, code = test_evalcode_file(file, port=3014)
+        @test output == expected
+        @test code == wanted
+    end
+end
+
+@testset "end tokens" begin
+    for code in [0, 1, 2, 3, 127, 255, -1]
+        @test DaemonMode.split_end(DaemonMode.end_token(code)) == ("", code)
+        @test DaemonMode.split_end("partial line" * DaemonMode.end_token(code)) == ("partial line", code)
+    end
+    # Clients older than exit codes stop at any `end` token and read `end_er` as an error.
+    @test DaemonMode.end_token(0) == DaemonMode.token_ok_end
+    @test DaemonMode.end_token(1) == DaemonMode.token_error_end
+    @test startswith(DaemonMode.end_token(3), DaemonMode.token_error_end)
+    @test isnothing(DaemonMode.split_end("ordinary output"))
+end
+
 @testset "testEval" begin
     output = test_evalfile("eval.jl", port=3010)
     @test output == "3\n"

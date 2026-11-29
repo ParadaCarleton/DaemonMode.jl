@@ -322,6 +322,17 @@ function create_mylog(fname)
             println(io, color, "│ ", reset, line)
         end
 
+        # As ConsoleLogger shows them: one `key = value` line per keyword, its further lines indented.
+        for (key, val) in pairs(args.kwargs)
+            key === :maxlog && continue
+            text = val isa Tuple{Exception,Any} ? sprint(showerror, val...) : sprint(show, MIME"text/plain"(), val)
+            value_lines = split(text, "\n")
+            println(io, color, "│   ", reset, key, " = ", value_lines[1])
+            for line in value_lines[2:end]
+                println(io, color, "│     ", reset, line)
+            end
+        end
+
         module_str = string(args._module)
         module_str = replace(module_str, ".anonymous" => "")
         file = args.file

@@ -173,6 +173,16 @@ end
 end
 
 
+@testset "a log record keeps its keywords" begin
+    output = test_evalfile("test_log_kwargs.jl", port=3019)
+    lines = replace.(split(output, "\n"), r"\e\[.*?m" => "")
+    @test occursin("Warning: a solve failed", lines[1])
+    @test occursin("cause = :MaxSteps", lines[2])
+    @test occursin("steps = 12", lines[3])
+    @test occursin("note = \"first\\nsecond\"", lines[4])
+    @test occursin("test_log_kwargs.jl: 1", lines[5])
+end
+
 @testset "the run's logger leaves with the run" begin
     before = Logging.global_logger()
     output = test_evalfile("test_log1.jl", port=3016)

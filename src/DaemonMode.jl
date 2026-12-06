@@ -363,10 +363,9 @@ function serverRun(run, sock, shared, print_stack, fname, args, reviser)
                     m = Module()
                     # Scoped to the run's task and the tasks it starts: the server's own logger stays.
                     logger = MinLevelLogger(FormatLogger(create_mylog(fname), sock), Logging.Info)
-                    add_include = Meta.parse("include(arg)=Base.include(@__MODULE__,arg)")
-                    Base.eval(m, add_include)
-                    # As `module` syntax defines it: `eval` evaluates in the script's own module.
-                    Base.eval(m, :(eval(x) = Core.eval($m, x)))
+                    # As `module` syntax defines them; Julia 1.14 gives every new module both already.
+                    isdefined(m, :include) || Base.eval(m, :(include(arg) = Base.include($m, arg)))
+                    isdefined(m, :eval) || Base.eval(m, :(eval(x) = Core.eval($m, x)))
 
                     # Interpolated as a value: an argument is never parsed as code.
                     Base.eval(m, :(ARGS = $(String[arg for arg in args])))

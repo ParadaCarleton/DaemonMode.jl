@@ -242,8 +242,8 @@ function serverReplyError(sock, e)
         println(sock)
         println(sock, token_error_end)
     catch e
-        if (e isa Base.IOError) && abs(e.code) == abs(Libc.EPIPE)
-            # client disconnected early, ignore
+        if (e isa Base.IOError) && (abs(e.code) == abs(Libc.EPIPE) || !isopen(sock))
+            # The client disconnected, or the server closed the stream after reading its end: nobody reads the reply.
         else
             rethrow()
         end
@@ -291,8 +291,8 @@ function serverReplyError(sock, e, bt, fname)
         println(sock)
         println(sock, token_error_end)
     catch e
-        if (e isa Base.IOError) && abs(e.code) == abs(Libc.EPIPE)
-            # client disconnected early, ignore
+        if (e isa Base.IOError) && (abs(e.code) == abs(Libc.EPIPE) || !isopen(sock))
+            # The client disconnected, or the server closed the stream after reading its end: nobody reads the reply.
         else
             rethrow()
         end

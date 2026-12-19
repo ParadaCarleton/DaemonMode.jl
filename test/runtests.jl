@@ -372,3 +372,12 @@ end
     wait(fake)
     close(server)
 end
+
+@testset "a reply to a closed stream is dropped" begin
+    pipe = Pipe()
+    Base.link_pipe!(pipe; reader_supports_async = true, writer_supports_async = true)
+    close(pipe.in)
+    # A server that closed the stream after reading the client's end has no one to tell.
+    @test DaemonMode.serverReplyError(pipe.in, ErrorException("a failure"), Base.StackTraces.StackFrame[], "script.jl") === nothing
+    close(pipe.out)
+end

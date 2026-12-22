@@ -381,3 +381,16 @@ end
     @test DaemonMode.serverReplyError(pipe.in, ErrorException("a failure"), Base.StackTraces.StackFrame[], "script.jl") === nothing
     close(pipe.out)
 end
+
+@testset "a run leaves fds 1 and 2 on the server's own streams" begin
+    # Regression: Julia's redirect restore ran `dup(2, 2)`, so fds 1 and 2 stayed on the last client's socket.
+    if !Sys.iswindows()
+        port = 3022
+        file_of(fd) = (status = stat(RawFD(fd)); (status.device, status.inode))
+        before = file_of.((1, 2))
+        task = init_server(port)
+        @test runfile("hello.jl", output=IOBuffer(), port=port) == 0
+        @test file_of.((1, 2)) == before
+        end_server(task, port)
+    end
+end
